@@ -1,171 +1,140 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { generateBets, makeNewerBet, type Bet } from './mockData'
-import BetRow from './BetRow'
+import { useEffect, useMemo, useState } from 'react'
+import { generateBets, makeNewerBet, relativeTime, type Bet } from './mockData'
 
-const PAGE_SIZE = 15
-const BASE_ROWS = 4800 // seeded near 5000 so live inserts can cross the deep-offset note
-const RATES: Record<string, number> = { off: 0, slow: 1500, fast: 400 }
+const PAGE_SIZE = 4
+const BASE_ROWS = 12 // small enough to see the whole server list at once
+const ROW_H = 44 // must match .wl-row height in styles.css
 
 type Mode = 'offset' | 'cursor'
-type Live = 'off' | 'slow' | 'fast'
+type Present = 'paged' | 'infinite'
 
-interface LastView {
-  high: number
-  low: number
+interface Page {
+  label: string
+  rows: Bet[]
+}
+
+// One compact row used in both the left (server) list and the right (fetched) list.
+function WlRow({ bet, now, dup, isNew }: { bet: Bet; now: number; dup?: boolean; isNew?: boolean }) {
+  return (
+    <div className={`wl-row${dup ? ' dup' : ''}${isNew ? ' is-new' : ''}`} data-id={bet.id}>
+      <span className="wl-id">#{bet.id}</span>
+      <span className="wl-label">
+        <b>{bet.asset}</b>
+        <span className={`wl-dir ${bet.dir}`}>{bet.dir === 'UP' ? '▲' : '▼'} {bet.dir}</span>
+        <span className="wl-amt">${bet.amount.toFixed(2)}</span>
+      </span>
+      {dup ? (
+        <span className="wl-flag">duplicate — already seen</span>
+      ) : (
+        <span className="wl-time">{relativeTime(bet.ts, now)}</span>
+      )}
+    </div>
+  )
 }
 
 export default function Act1() {
-  const [bets, setBets] = useState<Bet[]>(() => generateBets(BASE_ROWS))
+  const [serverList, setServerList] = useState<Bet[]>(() => generateBets(BASE_ROWS))
   const [mode, setMode] = useState<Mode>('offset')
-  const [live, setLive] = useState<Live>('off')
+  const [present, setPresent] = useState<Present>('paged')
+  const [pages, setPages] = useState<Page[]>([])
 
-  const [offsetPage, setOffsetPage] = useState(0)
-  const [cursorStack, setCursorStack] = useState<number[]>([Number.POSITIVE_INFINITY])
+  const [flashKey, setFlashKey] = useState(0) // bumps to re-flash the band on load
+  const [animKey, setAnimKey] = useState(0) // bumps to replay the list "shift down"
+  const [newId, setNewId] = useState<number | null>(null) // just-inserted row highlight
 
-  const [view, setView] = useState<Bet[]>(() => bets.slice(0, PAGE_SIZE))
-  const [dupIds, setDupIds] = useState<Set<number>>(new Set())
-  const [dupTotal, setDupTotal] = useState(0)
-  const [gapTotal, setGapTotal] = useState(0)
+  const now = useMemo(() => Date.now(), [])
 
-  const lastViewRef = useRef<LastView | null>(null)
-  const betsRef = useRef(bets)
-  betsRef.current = bets
-
-  const [now, setNow] = useState(() => Date.now())
+  // clear the "just inserted" highlight shortly after an insert
   useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(t)
-  }, [])
+    if (newId === null) return
+    const t = setTimeout(() => setNewId(null), 1100)
+    return () => clearTimeout(t)
+  }, [newId])
 
-  // ---- live inserts: PREPEND a newer bet each tick ----
-  useEffect(() => {
-    const ms = RATES[live]
-    if (!ms) return
-    const t = setInterval(() => {
-      setBets((prev) => [makeNewerBet(prev[0].id), ...prev])
-    }, ms)
-    return () => clearInterval(t)
-  }, [live])
+  const len = serverList.length
 
-  // ---- fetching a page from the CURRENT dataset ----
-  function fetchPage(m: Mode, oPage: number, cStack: number[], data: Bet[]): Bet[] {
-    if (m === 'offset') {
-      const start = oPage * PAGE_SIZE
-      return data.slice(start, start + PAGE_SIZE)
+  // ---- where the NEXT query would land (derived purely from what's been fetched) ----
+  const nextOffset = pages.length * PAGE_SIZE
+  const lastPage = pages[pages.length - 1]
+  const nextCursor = pages.length ? lastPage.rows[lastPage.rows.length - 1].id : Infinity
+
+  let bandStart = -1
+  let bandCount = 0
+  let bandTag = ''
+  if (mode === 'offset') {
+    bandStart = nextOffset
+    bandCount = Math.max(0, Math.min(PAGE_SIZE, len - nextOffset))
+    bandTag = `OFFSET ${nextOffset} LIMIT ${PAGE_SIZE}`
+  } else {
+    const start = serverList.findIndex((b) => b.id < nextCursor)
+    if (start !== -1) {
+      bandStart = start
+      bandCount = Math.min(PAGE_SIZE, len - start)
     }
-    const cursor = cStack[cStack.length - 1]
-    const out: Bet[] = []
-    for (let i = 0; i < data.length && out.length < PAGE_SIZE; i++) {
-      if (data[i].id < cursor) out.push(data[i])
-    }
-    return out
+    bandTag = pages.length ? `WHERE id < ${nextCursor} LIMIT ${PAGE_SIZE}` : `LIMIT ${PAGE_SIZE}`
   }
+  const canLoad = bandCount > 0
 
-  // reset everything when the pagination mode changes
+  // ---- fetched view with per-row duplicate detection (in fetch order) ----
+  const seen = new Set<number>()
+  const decorated = pages.map((pg) => ({
+    label: pg.label,
+    rows: pg.rows.map((bet) => {
+      const dup = seen.has(bet.id)
+      if (!dup) seen.add(bet.id)
+      return { bet, dup }
+    }),
+  }))
+  const flat = decorated.flatMap((p) => p.rows)
+  const dupCount = flat.filter((r) => r.dup).length
+
+  // ---- actions ----
+  function loadNext() {
+    if (!canLoad) return
+    const rows = serverList.slice(bandStart, bandStart + bandCount)
+    setPages((p) => [...p, { label: bandTag, rows }])
+    setFlashKey((k) => k + 1)
+  }
+  function prev() {
+    setPages((p) => p.slice(0, -1))
+    setFlashKey((k) => k + 1)
+  }
+  function insertBet() {
+    const nb = makeNewerBet(serverList[0].id)
+    setServerList((p) => [nb, ...p])
+    setNewId(nb.id)
+    setAnimKey((k) => k + 1)
+  }
+  function reset() {
+    setPages([])
+    setFlashKey((k) => k + 1)
+  }
   function switchMode(m: Mode) {
     setMode(m)
-    setOffsetPage(0)
-    setCursorStack([Number.POSITIVE_INFINITY])
-    setDupTotal(0)
-    setGapTotal(0)
-    setDupIds(new Set())
-    const first = fetchPage(m, 0, [Number.POSITIVE_INFINITY], betsRef.current)
-    setView(first)
-    lastViewRef.current = first.length
-      ? { high: first[0].id, low: first[first.length - 1].id }
-      : null
+    setPages([])
+    setFlashKey((k) => k + 1)
   }
 
-  // ---- navigation with drift instrumentation ----
-  function navigate(dir: 1 | -1) {
-    const data = betsRef.current
-    let nextOffset = offsetPage
-    let nextStack = cursorStack
-    let newView: Bet[]
+  const canPrev = pages.length > 0
 
-    if (mode === 'offset') {
-      nextOffset = offsetPage + dir
-      if (nextOffset < 0) return
-      newView = fetchPage('offset', nextOffset, cursorStack, data)
-      if (newView.length === 0) return
-    } else {
-      if (dir === 1) {
-        if (view.length === 0) return
-        const newCursor = view[view.length - 1].id // smallest id seen carries forward
-        const probe = fetchPage('cursor', 0, [newCursor], data)
-        if (probe.length === 0) return
-        nextStack = [...cursorStack, newCursor]
-        newView = probe
-      } else {
-        if (cursorStack.length <= 1) return
-        nextStack = cursorStack.slice(0, -1)
-        newView = fetchPage('cursor', 0, nextStack, data)
-      }
-    }
-
-    // score drift against the previously displayed page (adjacency check)
-    const last = lastViewRef.current
-    const flash = new Set<number>()
-    if (last && newView.length) {
-      const newHigh = newView[0].id
-      const newLow = newView[newView.length - 1].id
-      if (dir === 1) {
-        const expected = last.low - 1
-        const diff = newHigh - expected
-        if (diff > 0) {
-          setDupTotal((n) => n + diff)
-          for (const b of newView) if (b.id >= last.low) flash.add(b.id)
-        } else if (diff < 0) {
-          setGapTotal((n) => n - diff)
-        }
-      } else {
-        const expected = last.high + 1
-        const diff = newLow - expected
-        if (diff > 0) {
-          setGapTotal((n) => n + diff)
-        } else if (diff < 0) {
-          setDupTotal((n) => n - diff)
-          for (const b of newView) if (b.id <= last.high) flash.add(b.id)
-        }
-      }
-      lastViewRef.current = { high: newHigh, low: newLow }
-    } else if (newView.length) {
-      lastViewRef.current = { high: newView[0].id, low: newView[newView.length - 1].id }
-    }
-
-    setOffsetPage(nextOffset)
-    setCursorStack(nextStack)
-    setView(newView)
-    setDupIds(flash)
-  }
-
-  const pageNumber = mode === 'offset' ? offsetPage + 1 : cursorStack.length
-  const cursorVal = cursorStack[cursorStack.length - 1]
-  const canPrev = mode === 'offset' ? offsetPage > 0 : cursorStack.length > 1
-  const canNext = useMemo(() => {
-    if (mode === 'offset') return (offsetPage + 1) * PAGE_SIZE < bets.length
-    if (view.length === 0) return false
-    const lowest = view[view.length - 1].id
-    return lowest > 1
-  }, [mode, offsetPage, bets.length, view])
-
-  const stable = dupTotal === 0 && gapTotal === 0
-  const showDeepNote = mode === 'offset' && bets.length > 5000
+  const offsetCap = mode === 'offset'
+  const loadLabel = present === 'paged' ? 'Load next →' : 'Load more'
 
   return (
     <section className="act">
       <div className="act-tag">Act 1 · Correctness</div>
-      <h2>Does your pagination stay correct when data changes?</h2>
+      <h2>Watch the query&rsquo;s window move over the data</h2>
       <p className="lede">
-        Page through a live feed of settled bets while new ones arrive at the top. Offset
-        pagination re-shows and skips rows as the list shifts; cursor pagination pages by a
-        stable key and stays exact.
+        On the left is the server&rsquo;s list, newest on top. The cyan box is exactly the rows the{' '}
+        <b>next</b> query would return. Fetch a couple of pages, then <b>insert a bet</b> and load
+        one more — offset pagination re-covers a row you already saw; cursor stays exact.
       </p>
 
       <div className="card">
+        {/* ---- top control bar ---- */}
         <div className="controls">
           <div className="control">
-            <span className="label">Pagination mode</span>
+            <span className="label">Strategy</span>
             <div className="segmented">
               <button
                 className={`accent${mode === 'offset' ? ' active' : ''}`}
@@ -183,80 +152,157 @@ export default function Act1() {
           </div>
 
           <div className="control">
-            <span className="label">Live inserts</span>
+            <span className="label">Presentation</span>
             <div className="segmented">
-              {(['off', 'slow', 'fast'] as Live[]).map((r) => (
-                <button
-                  key={r}
-                  className={live === r ? 'active' : ''}
-                  onClick={() => setLive(r)}
-                >
-                  {r === 'off' ? 'Off' : r === 'slow' ? 'Slow' : 'Fast'}
-                </button>
-              ))}
+              <button
+                className={present === 'paged' ? 'active' : ''}
+                onClick={() => setPresent('paged')}
+              >
+                Paged
+              </button>
+              <button
+                className={present === 'infinite' ? 'active' : ''}
+                onClick={() => setPresent('infinite')}
+              >
+                Infinite scroll
+              </button>
             </div>
           </div>
-        </div>
 
-        <div className="pager">
-          <button className="btn" disabled={!canPrev} onClick={() => navigate(-1)}>
-            ← Prev
-          </button>
-          <button className="btn" disabled={!canNext} onClick={() => navigate(1)}>
-            Next →
-          </button>
-          <span className="page-meta mono">
-            Page <b>{pageNumber}</b>
-            {mode === 'offset' ? (
-              <>
-                {' '}
-                · offset=<b>{offsetPage * PAGE_SIZE}</b> · rows=<b>{bets.length}</b>
-              </>
-            ) : (
-              <>
-                {' '}
-                · cursor: id &lt; <b>{cursorVal === Infinity ? '∞' : cursorVal}</b>
-              </>
-            )}
-          </span>
-        </div>
-
-        <div className="feed">
-          {view.map((b) => (
-            <BetRow key={b.id} bet={b} now={now} dup={dupIds.has(b.id)} />
-          ))}
-        </div>
-
-        <div className="tally">
-          {mode === 'cursor' || stable ? (
-            <span className="badge stable">
-              {mode === 'cursor' ? '0 — stable' : 'No drift yet'} ✓
-            </span>
-          ) : (
-            <span className="badge drift">
-              Offset drift: <b>{dupTotal}</b> duplicates · <b>{gapTotal}</b> gaps
-            </span>
-          )}
-          {mode === 'cursor' && (
-            <span className="page-meta mono">stable-key paging is immune to inserts</span>
-          )}
-        </div>
-
-        {showDeepNote && (
-          <div className="warn-note">
-            deep offset ({offsetPage * PAGE_SIZE}+): many real backends (e.g. a GraphQL
-            subgraph's <code>skip</code>) cap deep offset around here — cursor has no such
-            ceiling.
+          <div className="control">
+            <span className="label">Reset</span>
+            <button className="btn" onClick={reset} disabled={pages.length === 0}>
+              ↺ Clear fetched
+            </button>
           </div>
-        )}
+        </div>
+
+        {/* ---- two columns ---- */}
+        <div className="a1-cols">
+          {/* LEFT — the server's list, with the moving window */}
+          <div className="a1-col">
+            <div className="col-head">
+              <div className="col-title">The data <span className="col-sub">· the server&rsquo;s list</span></div>
+              <div className="col-note mono">{len} rows · newest on top</div>
+            </div>
+
+            <div className="wl-viewport" style={{ height: len * ROW_H }}>
+              <div className="wl-clip" style={{ height: len * ROW_H }}>
+                <div className="wl-rows" key={animKey}>
+                  {serverList.map((b) => (
+                    <WlRow key={b.id} bet={b} now={now} isNew={b.id === newId} />
+                  ))}
+                </div>
+              </div>
+
+              {canLoad && (
+                <>
+                  <div
+                    className="band"
+                    key={`band-${flashKey}`}
+                    style={{ top: bandStart * ROW_H, height: bandCount * ROW_H }}
+                  />
+                  <div
+                    className="band-tag mono"
+                    style={{ top: bandStart * ROW_H + (bandCount * ROW_H) / 2 }}
+                  >
+                    {bandTag}
+                  </div>
+                </>
+              )}
+            </div>
+
+            <div className="col-actions">
+              <button className="btn insert" onClick={insertBet}>
+                + Insert a bet
+              </button>
+              <span className="col-hint mono">prepends a new highest id</span>
+            </div>
+
+            <p className="col-caption">
+              {mode === 'offset' ? (
+                <>
+                  Offset asks for rows <b>by position</b>: &ldquo;give me rows {nextOffset + 1}&ndash;
+                  {nextOffset + PAGE_SIZE}.&rdquo; Insert a bet on top and position {nextOffset + 1} now
+                  points to a <b>different</b> row.
+                </>
+              ) : (
+                <>
+                  Cursor asks for rows <b>after a stable id</b>: &ldquo;give me rows with{' '}
+                  <code>id &lt; {nextCursor === Infinity ? '∞' : nextCursor}</code>.&rdquo; New rows on
+                  top don&rsquo;t move id {nextCursor === Infinity ? '∞' : nextCursor}.
+                </>
+              )}
+            </p>
+          </div>
+
+          {/* RIGHT — what you've fetched */}
+          <div className="a1-col">
+            <div className="col-head">
+              <div className="col-title">
+                What you&rsquo;ve fetched <span className="col-sub">· in the order you got it</span>
+              </div>
+              <div className="col-note mono">{flat.length} rows</div>
+            </div>
+
+            <div className="fetched">
+              {flat.length === 0 ? (
+                <div className="fetched-empty mono">
+                  Nothing yet. Click <b>{loadLabel}</b> below.
+                </div>
+              ) : present === 'paged' ? (
+                decorated.map((pg, i) => (
+                  <div className="fetch-page" key={i}>
+                    <div className="fetch-page-head mono">
+                      Page {i + 1} <span className="q">{pg.label}</span>
+                    </div>
+                    {pg.rows.map((r, j) => (
+                      <WlRow key={`${i}-${j}`} bet={r.bet} now={now} dup={r.dup} />
+                    ))}
+                  </div>
+                ))
+              ) : (
+                <div className="fetch-flat">
+                  {flat.map((r, i) => (
+                    <WlRow key={i} bet={r.bet} now={now} dup={r.dup} />
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="col-actions">
+              {present === 'paged' && (
+                <button className="btn" onClick={prev} disabled={!canPrev}>
+                  ← Prev
+                </button>
+              )}
+              <button className="btn accent-btn" onClick={loadNext} disabled={!canLoad}>
+                {loadLabel}
+              </button>
+              {dupCount > 0 ? (
+                <span className="badge drift">
+                  {dupCount} duplicate{dupCount > 1 ? 's' : ''} — offset re-fetched seen rows
+                </span>
+              ) : (
+                <span className="badge stable">no duplicates ✓</span>
+              )}
+            </div>
+
+            <p className="col-caption">
+              A row whose id already arrived is flagged <span className="danger">red</span>. Same
+              underlying data whether you show it as <b>pages</b> or an <b>infinite feed</b> — the bug
+              is in the fetch <b>strategy</b>, not the presentation.
+            </p>
+          </div>
+        </div>
 
         <p className="caption">
-          Offset fetches <code>slice(offset, offset+{PAGE_SIZE})</code> from a list that keeps
-          growing — every insert shifts each later page down by one, so rows you already saw
-          reappear (duplicates) and, paging back, rows slip between pages (gaps). Cursor fetches{' '}
-          <code>id &lt; lastSeenId</code>, a stable key, so inserts above the cursor never move
-          what you page through. Turn on <b>Fast</b> inserts, switch to <b>Offset</b>, and click
-          Next/Prev to watch the tally climb — then switch to <b>Cursor</b>.
+          Do this: <b>{loadLabel}</b> twice → <b>+ Insert a bet</b> (the whole list slides down one
+          row) → <b>{loadLabel}</b> once more. In <b>Offset</b>{offsetCap ? '' : ''} the box stayed at
+          the same <b>position</b>, so it now re-covers a row already on the right — a duplicate. In{' '}
+          <b>Cursor</b> the box is anchored to <code>id &lt; lastSeen</code>, so the insert changes
+          nothing and it continues cleanly. Prepending new items causes <b>duplicates</b>; deletions
+          or mid-list inserts cause the mirror-image problem (skips).
         </p>
       </div>
     </section>

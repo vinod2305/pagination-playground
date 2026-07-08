@@ -88,10 +88,16 @@ export default function Act2() {
   return (
     <section className="act">
       <div className="act-tag">Act 2 · Performance</div>
-      <h2>Does your list stay fast when it grows?</h2>
+      <h2>A window over the DOM</h2>
       <p className="lede">
         Load the whole feed into one scrollable list. Rendering every row floods the DOM and
-        memory; virtualization paints only the ~dozen rows on screen.
+        memory; virtualization paints only the ~dozen rows on screen — a window that slides as you
+        scroll.
+      </p>
+      <p className="tieback">
+        Same idea as Act 1 — a <b>window</b>. Pagination windows the data you <b>fetch</b>;
+        virtualization windows the rows you <b>paint</b>. Different problem, different fix; a big
+        live list usually needs both.
       </p>
 
       <div className="card">
@@ -145,6 +151,26 @@ export default function Act2() {
             <div className="m-label">Frame time / FPS</div>
             <div className="m-value">{metrics.frameMs.toFixed(1)} ms</div>
             <div className="m-sub">{metrics.fps.toFixed(0)} fps · rolling avg</div>
+          </div>
+        </div>
+
+        <div className="proportion">
+          <div className="prop-head mono">
+            <span>{fmt(size)} rows exist</span>
+            <span className="prop-painted">
+              ~{fmt(metrics.domNodes)} painted in the DOM
+            </span>
+          </div>
+          <div className="prop-bar" title={`${fmt(metrics.domNodes)} of ${fmt(size)} rows are in the DOM`}>
+            <div
+              className={`prop-fill ${virtual ? 'good' : 'bad'}`}
+              style={{ width: `${Math.max(0.4, Math.min(100, (metrics.domNodes / Math.max(1, size)) * 100))}%` }}
+            />
+          </div>
+          <div className="prop-sub mono">
+            {virtual
+              ? 'virtualization on — the painted window barely moves as the dataset grows'
+              : 'virtualization off — every row is painted, so the fill tracks the whole dataset'}
           </div>
         </div>
 

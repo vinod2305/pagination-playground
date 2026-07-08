@@ -24,6 +24,10 @@ body,
   height: 100%;
 }
 
+html {
+  background: var(--bg);
+}
+
 body {
   margin: 0;
   background: var(--bg);
@@ -437,4 +441,314 @@ input[type='range'] {
     animation-duration: 0.001ms !important;
     transition-duration: 0.001ms !important;
   }
+}
+
+/* ============================================================
+   Act 1 — "watch the window move"
+   ============================================================ */
+.a1-cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 22px;
+  margin-top: 4px;
+}
+@media (max-width: 760px) {
+  .a1-cols {
+    grid-template-columns: 1fr;
+  }
+}
+
+.a1-col {
+  min-width: 0;
+}
+
+.col-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.col-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+.col-title .col-sub {
+  color: var(--muted);
+  font-weight: 400;
+}
+.col-note {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* ---- left: server list + moving window ---- */
+.wl-viewport {
+  position: relative;
+  /* right gutter holds the query pill next to the band */
+  padding-right: 132px;
+}
+.wl-clip {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+.wl-rows {
+  animation: wlShift 320ms cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+@keyframes wlShift {
+  from {
+    transform: translateY(-44px);
+  }
+  to {
+    transform: none;
+  }
+}
+
+.wl-row {
+  height: 44px;
+  display: grid;
+  grid-template-columns: 52px 1fr auto;
+  align-items: center;
+  gap: 12px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--hairline);
+  font-size: 13px;
+}
+.wl-row:last-child {
+  border-bottom: 0;
+}
+.wl-id {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  font-size: 12px;
+}
+.wl-label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.wl-label b {
+  font-weight: 600;
+}
+.wl-dir {
+  font-family: var(--mono);
+  font-size: 11px;
+}
+.wl-dir.UP {
+  color: var(--good);
+}
+.wl-dir.DOWN {
+  color: var(--bad);
+}
+.wl-amt {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  font-size: 12px;
+}
+.wl-time {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.wl-flag {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--bad);
+  white-space: nowrap;
+}
+.wl-row.is-new {
+  animation: newFlash 1100ms ease-out;
+}
+@keyframes newFlash {
+  0% {
+    background: rgba(56, 189, 248, 0.22);
+  }
+  100% {
+    background: transparent;
+  }
+}
+.wl-row.dup {
+  background: rgba(240, 97, 109, 0.14);
+  box-shadow: inset 3px 0 0 var(--bad);
+}
+
+/* the moving window (band) */
+.band {
+  position: absolute;
+  left: 0;
+  right: 132px;
+  border: 1.5px solid var(--accent);
+  border-radius: 8px;
+  background: rgba(56, 189, 248, 0.1);
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.15), 0 0 18px rgba(56, 189, 248, 0.18);
+  pointer-events: none;
+  animation: bandFlash 420ms ease-out;
+  transition: top 220ms cubic-bezier(0.22, 0.61, 0.36, 1),
+    height 220ms cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+@keyframes bandFlash {
+  0% {
+    background: rgba(56, 189, 248, 0.32);
+  }
+  100% {
+    background: rgba(56, 189, 248, 0.1);
+  }
+}
+.band-tag {
+  position: absolute;
+  right: 0;
+  width: 120px;
+  transform: translateY(-50%);
+  font-size: 11px;
+  color: var(--accent);
+  background: rgba(56, 189, 248, 0.08);
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  border-radius: 6px;
+  padding: 5px 8px;
+  line-height: 1.35;
+  pointer-events: none;
+  transition: top 220ms cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+.col-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+.col-hint {
+  font-size: 11px;
+  color: var(--muted);
+}
+.btn.insert:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+.btn.accent-btn {
+  border-color: rgba(56, 189, 248, 0.45);
+  color: var(--accent);
+}
+
+.col-caption {
+  margin-top: 14px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+.col-caption code {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--accent);
+  background: rgba(56, 189, 248, 0.08);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+.col-caption .danger {
+  color: var(--bad);
+}
+
+/* ---- right: fetched panel ---- */
+.fetched {
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  background: var(--surface-2);
+  min-height: 120px;
+  overflow: hidden;
+}
+.fetched-empty {
+  padding: 28px 16px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 12px;
+}
+.fetch-page {
+  border-bottom: 1px solid var(--hairline);
+}
+.fetch-page:last-child {
+  border-bottom: 0;
+}
+.fetch-page-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 7px 14px;
+  font-size: 11px;
+  color: var(--muted);
+  background: rgba(255, 255, 255, 0.015);
+  border-bottom: 1px solid var(--hairline);
+}
+.fetch-page-head .q {
+  color: var(--accent);
+}
+.fetch-flat .wl-row:last-child {
+  border-bottom: 0;
+}
+
+/* ============================================================
+   Act 2 — tie-back + proportion visual
+   ============================================================ */
+.tieback {
+  margin: -8px 0 20px;
+  padding: 10px 14px;
+  border-left: 2px solid var(--accent);
+  background: rgba(56, 189, 248, 0.06);
+  border-radius: 0 8px 8px 0;
+  color: var(--muted);
+  font-size: 13px;
+  max-width: 70ch;
+}
+.tieback b {
+  color: var(--text);
+}
+
+.proportion {
+  margin-bottom: 20px;
+}
+.prop-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+.prop-painted {
+  color: var(--text);
+}
+.prop-bar {
+  height: 20px;
+  border-radius: 6px;
+  background: repeating-linear-gradient(
+    90deg,
+    var(--surface-2),
+    var(--surface-2) 2px,
+    transparent 2px,
+    transparent 6px
+  );
+  border: 1px solid var(--hairline);
+  overflow: hidden;
+}
+.prop-fill {
+  height: 100%;
+  border-radius: 5px 0 0 5px;
+  transition: width 260ms ease, background 200ms ease;
+}
+.prop-fill.good {
+  background: linear-gradient(90deg, rgba(52, 211, 153, 0.5), var(--good));
+}
+.prop-fill.bad {
+  background: linear-gradient(90deg, rgba(240, 97, 109, 0.5), var(--bad));
+}
+.prop-sub {
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 7px;
 }
